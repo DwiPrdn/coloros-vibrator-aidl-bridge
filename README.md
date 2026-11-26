@@ -11,7 +11,7 @@ A standalone, zero-`libc++_shared.so` native C++ AIDL V2 Vibrator HAL bridge tha
 | **Test Device** | Redmi Note 14 4G (`tanzanite`, SKU `tanzanite_n_gl`) |
 | **SoC / ABI** | MediaTek Helio G99-Ultra (`MT6789`), `arm64-v8a`, VNDK 31 |
 | **Display** | 1080×2400 AMOLED (`panel_o7_38_0c_0a_dsc_vdo`) |
-| **Kernel** | `5.10.269-EvernightKernel-Android-PERMISSIVE` |
+| **Kernel** | `5.10.251-HayaseYuuka-v3.4-MillenniumTeam+` (**SELinux Enforcing**) — also tested on `5.10.269-EvernightKernel-Android-PERMISSIVE` |
 | **Stock Firmware (Base Vendor)** | HyperOS 2 — `OS2.0.214.0.VOGEUXM` (`Redmi/tanzanite/tanzanite:12/SP1A.210812.016/OS2.0.214.0.VOGEUXM:user/release-keys`, Android 12 / SDK 31 vendor) |
 | **ColorOS Version** | ColorOS 17 (`V17.0.0`, Android 17 / SDK 37) |
 | **ColorOS Base ROM** | OnePlus Ace 5 Ultra CN (`PLC110`), `PLC110_11_A.01` (`PLC110_11.A.01_001_202610210112`, `CP2A.260605.016 release-keys`) |
@@ -41,6 +41,11 @@ A standalone, zero-`libc++_shared.so` native C++ AIDL V2 Vibrator HAL bridge tha
 > [!NOTE]
 > The stock `/vendor/bin/hw/android.hardware.vibrator-service.mediatek` binary can remain untouched on `/vendor` because `vibrator-mtk-default.rc` redirects `service vendor.vibrator-default` to `/vendor/bin/hw/android.hardware.vibrator-service.tanzanite`.
 
+### Required ColorOS Feature XMLs (`my_product/etc/permissions/`)
+For ColorOS O-Haptics / `linearmotor` UI integration, verify these stock ColorOS feature XML entries exist:
+- `oplus.feature.android.xml`: `oplus.software.vibrator_lmvibrator`, `oplus.software.vibrator_richctap`, `oplus.hardware.vibrator_oplus_v1`, `oplus.hardware.vibrator_xlinear_type`
+- `oplus.product.feature_multimedia_unique.xml`: `oplus.software.haptic_vibrator_v1.support`
+
 ---
 
 ## How the Logic Works
@@ -57,13 +62,13 @@ Without the `IOplusVibrator` extension, ColorOS either silently drops all system
 
 ```mermaid
 flowchart TD
-    A["ColorOS 17 Framework<br/>VibratorManagerService + LinearmotorService"] -->|IVibrator V2 tx 1..24| B["VibratorAidlBridge<br/>(android.hardware.vibrator-service.tanzanite)"]
-    A -->|IBinder.getExtension() -> IOplusVibrator V2 tx 1..28| B
+    A["ColorOS 17 Framework<br/>VibratorManagerService + LinearmotorService"] -->|"IVibrator V2 tx 1..24"| B["VibratorAidlBridge<br/>(android.hardware.vibrator-service.tanzanite)"]
+    A -->|"IBinder.getExtension() -> IOplusVibrator V2 tx 1..28"| B
     B --> C["ERM Pulse & Waveform Mapper<br/>scaleErmDuration() >= 14ms spin-up clamp<br/>Error waveforms -> crisp double-pulse"]
     C --> D["Sequencer Worker Thread<br/>(mutex + condition_variable + sequence cancel)"]
     D -->|Primary| E["/sys/class/leds/vibrator/{state,duration,activate}"]
     D -->|Fallback| F["/sys/class/timed_output/vibrator/enable"]
-    D -->|IVibratorCallback::onComplete() tx 1| A
+    D -->|"IVibratorCallback::onComplete() tx 1"| A
 ```
 
 ### Detailed Implementation Breakdown
@@ -83,25 +88,34 @@ flowchart TD
    - Tracks `setDynamicScale`, `setAmplitude`, `setVmax`, and `setVibratorTouchStyle` cleanly so Settings sliders work without binder errors.
 4. **Thread-Safe Preemptible Sequencer (`vibratorWorkerLoop`)**:
    - Uses a monotonic sequence counter (`gCurrentSeq`) and `std::condition_variable::wait_for` so a new haptic request or `off()`/`stop()` immediately cancels any in-flight segment, stops the motor (`activate=0`), and cleanly releases `IVibratorCallback` strong references.
-5. **Zero External C++ Runtime Dependency**:
-   - Linked with `-static-libstdc++` against platform `libbinder_ndk.so` so `DT_NEEDED` only contains `libbinder_ndk.so`, `liblog.so`, `libdl.so`, `libm.so`, and `libc.so` — **zero `libc++_shared.so`**.
+5. **Runtime Debug Log Toggle (`bridge_log.h`)**:
+   - Quiet by default (only 1-line boot banner and errors logged). Toggle live without rebooting:
+     ```bash
+     adb shell setprop persist.vendor.cos.bridge.debug 1   # enable verbose logs
+     adb shell setprop persist.vendor.cos.bridge.debug 0   # silence verbose logs
+     ```
+
+---
+
+## SELinux Enforcing Policy
+
+See [`config/selinux_enforcing.cil.snippet`](config/selinux_enforcing.cil.snippet) for the audited Android 17 / VNDK 31 CIL rules for `hal_vibrator_default` (`sysfs_leds_31_0` + binder client pairs).
 
 ---
 
 ## Installation (Vendor Overlay)
 
-1. Download the `v1.0.0` release archive (or build from source) and copy the `vendor/` files into your port's vendor tree:
+1. Download the `v1.1.0` release archive (or build from source) and copy the `vendor/` files into your port's vendor tree:
    - `vendor/bin/hw/android.hardware.vibrator-service.tanzanite`
    - `vendor/etc/init/vibrator-mtk-default.rc`
    - `vendor/etc/vintf/manifest/vibrator-mtk-default.xml`
 2. Append the entries from [`config/vendor_fs_config.snippet`](config/vendor_fs_config.snippet) and [`config/vendor_file_contexts.snippet`](config/vendor_file_contexts.snippet) to your `vendor_fs_config` and `vendor_file_contexts`.
-3. Repack `vendor.img` (e.g., `mkfs.erofs`).
+3. If running **SELinux Enforcing**, merge [`config/selinux_enforcing.cil.snippet`](config/selinux_enforcing.cil.snippet) into your vendor SELinux policy (and recompile `precompiled_sepolicy`).
+4. Repack `vendor.img` (e.g., `mkfs.erofs`).
 
 ---
 
 ## Building from Source
-
-Requires **Android NDK r27c** (`aarch64-linux-android31-clang++`) and a ColorOS 17 / Android 17 `libbinder_ndk.so`:
 
 ```bash
 export NDK_DIR=/path/to/android-ndk-r27c
@@ -109,7 +123,7 @@ export BINDER_NDK=/path/to/stock_cos/system/system/lib64/libbinder_ndk.so
 ./build.sh
 ```
 
-The stripped binary is written to `vendor/bin/hw/android.hardware.vibrator-service.tanzanite` and verified to have zero `libc++_shared.so` dependencies.
+Zero `libc++_shared.so` dependency (`-static-libstdc++`).
 
 ---
 
@@ -119,8 +133,27 @@ The stripped binary is written to `vendor/bin/hw/android.hardware.vibrator-servi
 adb push vendor/bin/hw/android.hardware.vibrator-service.tanzanite /data/local/tmp/vib_test
 adb shell 'chmod 755 /data/local/tmp/vib_test && /data/local/tmp/vib_test --self-test'
 # Expected: exit code 0, IVibrator ver=2, IOplusVibrator ext ver=2, perform & linearMotorVibratorOn OK
-adb logcat -d -s VibratorAidlBridge
+
+adb shell service check android.hardware.vibrator.IVibrator/default
+adb shell cmd vibrator_manager synced oneshot 100
 ```
+
+---
+
+## Troubleshooting Guide
+
+Enable verbose runtime logs first:
+```bash
+adb shell setprop persist.vendor.cos.bridge.debug 1
+adb logcat -s VibratorAidlBridge VibratorManagerService OplusLinearmotorVibratorService
+```
+
+| Symptom | Likely Cause | How to Check & Fix |
+| :--- | :--- | :--- |
+| **No vibration anywhere (even `cmd vibrator_manager`)** | Service not running, or `/sys/class/leds/vibrator/*` ownership/SELinux denial | Run `adb shell service check android.hardware.vibrator.IVibrator/default` and `adb shell ls -lZ /sys/class/leds/vibrator/`. Check `adb logcat -d \| grep avc:.*vibrator` — ensure `hal_vibrator_default` has `sysfs_leds_31_0` read/write and `vibrator-mtk-default.rc` chowns the sysfs nodes to `system:system`. |
+| **Calls/alarms vibrate, but ColorOS UI clicks / FOD / O-Haptics are silent** | Missing ColorOS `oplus.software.vibrator_lmvibrator` feature XML or `IOplusVibrator` extension not attached | Run `--self-test` to confirm `IOplusVibrator ext ver=2`. Check `adb shell dumpsys linearmotor` and verify `oplus.feature.android.xml` declares `oplus.software.vibrator_lmvibrator`. |
+| **Short UI clicks feel completely dead or barely noticeable** | ERM motor spin-up inertia exceeds pulse duration | `scaleErmDuration()` clamps short pulses to `>= 14 ms`; on heavier ERM motors you can raise the minimum clamp (e.g. `18..22 ms`) in `src/vibrator_bridge.cpp` and rebuild. |
+| **Vibration stays stuck ON after an incoming call / ringtone** | `linearMotorVibratorOff` or `off()` didn't reach the bridge | With `debug=1`, verify `VibratorAidlBridge` logs `off()` / `linearMotorVibratorOff()` and writes `0` to `/sys/class/leds/vibrator/activate`. |
 
 ---
 

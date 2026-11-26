@@ -20,9 +20,7 @@
 #include <vector>
 
 #define LOG_TAG "VibratorAidlBridge"
-#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-#define ALOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
-#define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#include "bridge_log.h"
 
 // Platform LL-NDK libbinder_ndk symbols
 extern "C" {
@@ -860,7 +858,8 @@ int main(int argc, char** argv) {
         return runSelfTest();
     }
 
-    ALOGI("VibratorAidlBridge starting (AIDL V2 IVibrator + ColorOS IOplusVibrator V2 extension)...");
+    BRIDGE_LOG_BOOT("VibratorAidlBridge starting (AIDL V2 IVibrator + IOplusVibrator V2, debug prop=%s)...",
+                    cos_bridge_log::kDebugPropName);
     probeMotorBackend();
     std::thread(vibratorWorkerLoop).detach();
 
@@ -873,7 +872,7 @@ int main(int argc, char** argv) {
         ALOGE("AServiceManager_addService(%s) failed: %d", kIVibratorInstance, st);
         return 1;
     }
-    ALOGI("Registered %s (with IOplusVibrator V2 extension) successfully!", kIVibratorInstance);
+    BRIDGE_LOG_BOOT("Registered %s (with IOplusVibrator V2 extension) successfully!", kIVibratorInstance);
 
     ABinderProcess_joinThreadPool();
     ALOGE("ABinderProcess_joinThreadPool() exited unexpectedly!");

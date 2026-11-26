@@ -1,0 +1,14 @@
+; Audited SELinux Enforcing CIL snippet for VibratorAidlBridge (VNDK 31 vendor -> Android 17 plat)
+; Runs inside native `hal_vibrator_default` domain.
+; File context in vendor_file_contexts:
+;   /(vendor|system/vendor)/bin/hw/android\.hardware\.vibrator-service\.tanzanite  u:object_r:hal_vibrator_default_exec:s0
+
+(allow hal_vibrator_default sysfs_leds_31_0 (dir (ioctl read getattr lock open search)))
+(allow hal_vibrator_default sysfs_leds_31_0 (file (ioctl read write getattr lock append map open)))
+(allow hal_vibrator_default sysfs_leds_31_0 (lnk_file (read getattr)))
+(allow system_server_31_0 hal_vibrator_default (binder (call transfer)))
+(allow hal_vibrator_default system_server_31_0 (binder (call transfer)))
+(allow system_app_31_0 hal_vibrator_default (binder (call transfer)))
+(allow hal_vibrator_default system_app_31_0 (binder (call transfer)))
+(allow platform_app_31_0 hal_vibrator_default (binder (call transfer)))
+(allow hal_vibrator_default platform_app_31_0 (binder (call transfer)))
